@@ -23,12 +23,12 @@ app = modal.App("digim-lipsync")
 weights_vol = modal.Volume.from_name("digim-sadtalker-weights", create_if_missing=True)
 
 image = (
-    modal.Image.debian_slim(python_version="3.10")
+    modal.Image.debian_slim(python_version="3.11")
     .apt_install("git", "ffmpeg", "libgl1", "libglib2.0-0", "wget")
     .pip_install(
-        "torch==2.1.2",
-        "torchvision==0.16.2",
-        "torchaudio==2.1.2",
+        "torch==2.3.1",
+        "torchvision==0.18.1",
+        "torchaudio==2.3.1",
         "numpy<2.0",
         "scipy",
         "pillow",

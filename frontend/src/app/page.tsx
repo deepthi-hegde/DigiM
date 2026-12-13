@@ -6866,8 +6866,9 @@ function CalendarTab({
   // - Published posts move to Past posts
   const isUpcomingCampaign = (c: any) => {
     if (!c || !c.scheduled_time) return false;
-    if (c.status === 'published' || c.status === 'archived') return false;
-    return true;
+    if (c.status === 'published' || c.status === 'archived' || c.status === 'failed') return false;
+    const d = new Date(c.scheduled_time).getTime();
+    return !isNaN(d) && d > Date.now();
   };
   const scheduledCampaigns = campaigns.filter(isUpcomingCampaign);
   const unscheduledDrafts = campaigns.filter(c => !c.scheduled_time && c.status === 'draft');
@@ -8063,8 +8064,8 @@ function CalendarTab({
       {subTab === 'past' && (() => {
         const pastCampaigns = campaigns.filter(c => {
           if (!c) return false;
-          if (c.status === 'published' || c.status === 'archived') return true;
-          if (c.scheduled_time && new Date(c.scheduled_time).getTime() < Date.now()) return true;
+          if (c.status === 'published' || c.status === 'completed' || c.status === 'archived' || c.status === 'failed') return true;
+          if (c.scheduled_time && new Date(c.scheduled_time).getTime() <= Date.now()) return true;
           return false;
         });
 
