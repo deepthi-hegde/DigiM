@@ -51,3 +51,11 @@ Do not run `./deploy.sh` automatically after code fixes. Always:
 1. Fix the code locally
 2. Commit and push to GitHub
 3. Wait for explicit user confirmation before running `./deploy.sh`
+
+### 9. Protect Basic Posts & Existing Working Code (Baseline Rule)
+- **Never break or alter working Basic Post flows** (creating, "Post now", scheduling, saving drafts, and Calendar visibility) when adding or modifying Reels, Stories, or AI features.
+- **Do not touch already-working code paths** unless explicitly fixing a bug in them. Keep new feature changes isolated (separate state, helpers, or format branches).
+- **Always run ALL regression tests** before committing or deploying:
+  - Backend full suite: `cd backend && source venv/bin/activate && pytest test_main.py -v`
+  - Frontend production build: `cd frontend && npm run build`
+  - Any new endpoint or feature MUST also have its own automated test in `backend/test_main.py` before committing.

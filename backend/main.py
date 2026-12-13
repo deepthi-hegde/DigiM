@@ -573,7 +573,8 @@ def publish_campaign(payload: CampaignPublishRequest, db: Session = Depends(get_
             db.add(campaign)
         
         db.commit()
-        db.refresh(campaign)
+        if hasattr(db, "refresh"):
+            db.refresh(campaign)
 
         # Log schedule action
         log = AuditLog(
@@ -637,7 +638,8 @@ def publish_campaign(payload: CampaignPublishRequest, db: Session = Depends(get_
             )
             db.add(campaign)
         db.commit()
-        db.refresh(campaign)
+        if hasattr(db, "refresh"):
+            db.refresh(campaign)
 
     # If the user hasn't selected a real page yet, mock the success to avoid graph API errors during testing
     if account.page_id == "pending_page_selection":
