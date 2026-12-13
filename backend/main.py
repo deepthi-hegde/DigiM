@@ -605,12 +605,43 @@ def publish_campaign(payload: CampaignPublishRequest, db: Session = Depends(get_
             db.commit()
         raise HTTPException(status_code=400, detail="No Meta account connected. Please connect Facebook in Settings.")
 
-    # If the user hasn't selected a real page yet, mock the success to avoid graph API errors during testing
-    if account.page_id == "pending_page_selection":
+    def _record_published_campaign():
+        nonlocal campaign
+        now_utc = datetime.datetime.utcnow()
+        media_ref = save_permanent_asset_if_needed(payload.video_url or payload.image_url)
         if campaign:
             campaign.status = "published"
-            db.commit()
-            db.refresh(campaign)
+            campaign.failure_reason = None
+            if not campaign.scheduled_time:
+                campaign.scheduled_time = now_utc
+            if post_message:
+                campaign.generated_text = post_message
+            if media_ref:
+                campaign.visual_suggestion = media_ref
+            campaign.format = post_format
+        else:
+            campaign = Campaign(
+                tenant_id=payload.tenant_id,
+                prompt="Direct post",
+                category="Direct",
+                min_age=18,
+                max_age=65,
+                gender="All",
+                generated_text=post_message,
+                visual_suggestion=media_ref,
+                scheduled_time=now_utc,
+                status="published",
+                publish_to_facebook=pub_fb,
+                publish_to_instagram=pub_ig,
+                format=post_format,
+            )
+            db.add(campaign)
+        db.commit()
+        db.refresh(campaign)
+
+    # If the user hasn't selected a real page yet, mock the success to avoid graph API errors during testing
+    if account.page_id == "pending_page_selection":
+        _record_published_campaign()
         # Log mock publish
         log = AuditLog(
             tenant_id=payload.tenant_id,
@@ -710,11 +741,7 @@ def publish_campaign(payload: CampaignPublishRequest, db: Session = Depends(get_
                 )
                 ig_res = publish_to_instagram(ig_pub_req)
             
-        if campaign:
-            campaign.status = "published"
-            campaign.failure_reason = None
-            db.commit()
-            db.refresh(campaign)
+        _record_published_campaign()
 
         # Log live publish
         log = AuditLog(

@@ -7111,11 +7111,25 @@ function CalendarTab({
             return <div key={`empty-${idx}`} style={{ minHeight: '120px', background: 'rgba(255,255,255,0.01)', borderRadius: '12px', border: '1px solid transparent' }} />;
           }
 
-          // Check if there are posts for this day (both upcoming and past)
+          // Check if there are posts for this day (both upcoming and past, in IST)
           const dayPosts = campaigns.filter(c => {
-            if (!c || !c.scheduled_time) return false;
-            const date = new Date(c.scheduled_time);
-            return date.getDate() === day && date.getMonth() === month && date.getFullYear() === year;
+            const rawTs = c?.scheduled_time || c?.created_at;
+            if (!rawTs) return false;
+            const date = new Date(rawTs);
+            if (isNaN(date.getTime())) return false;
+            const parts = new Intl.DateTimeFormat("en-US", {
+              timeZone: "Asia/Kolkata",
+              year: "numeric",
+              month: "numeric",
+              day: "numeric"
+            }).formatToParts(date);
+            const m: Record<string, number> = {};
+            for (const p of parts) {
+              if (p.type === "year" || p.type === "month" || p.type === "day") {
+                m[p.type] = parseInt(p.value, 10);
+              }
+            }
+            return m.day === day && (m.month - 1) === month && m.year === year;
           });
 
           // Check for calendar events matching this day

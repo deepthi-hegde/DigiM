@@ -885,3 +885,27 @@ def test_save_video_to_library_endpoint():
     data = res.json()
     assert data["status"] == "success"
     assert data["file_type"] == "video"
+
+
+def test_publish_now_creates_published_campaign_for_calendar(monkeypatch):
+    import main as main_mod
+    monkeypatch.setattr(main_mod, "publish_to_facebook", lambda req: {"id": "fb_mock_123"})
+    res = client.post("/api/campaign/publish", json={
+        "tenant_id": 1,
+        "message": "Immediate Diwali Post Now Test",
+        "publish_to_facebook": True,
+        "publish_to_instagram": False,
+        "format": "post"
+    })
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["status"] == "success"
+    assert data.get("campaign_id") is not None
+
+    list_res = client.get("/api/campaigns?tenant_id=1")
+    assert list_res.status_code == 200
+    items = list_res.json()
+    matched = [c for c in items if c["id"] == data["campaign_id"]]
+    assert len(matched) == 1
+    assert matched[0]["status"] == "published"
+    assert matched[0]["scheduled_time"] is not None
