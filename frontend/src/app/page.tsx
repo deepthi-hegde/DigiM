@@ -6090,11 +6090,11 @@ function AssetsLibrary() {
     }
   };
 
-  const handleDeleteAsset = async (filename: string) => {
-    if (!confirm(`Delete ${filename}?`)) return;
+  const handleDeleteAsset = async (assetId: string, assetName?: string) => {
+    if (!confirm(`Delete ${assetName || assetId}?`)) return;
     try {
       const savedTenantId = localStorage.getItem('tenant_id') || '1';
-      const response = await fetch(`/api/assets/${filename}?tenant_id=${savedTenantId}`, { method: 'DELETE' });
+      const response = await fetch(`/api/assets/${encodeURIComponent(assetId)}?tenant_id=${savedTenantId}`, { method: 'DELETE' });
       if (response.ok) {
         await fetchAssets();
       } else {
@@ -6211,7 +6211,7 @@ function AssetsLibrary() {
                     {asset.name}
                   </span>
                   <button
-                    onClick={() => handleDeleteAsset(asset.id)}
+                    onClick={() => handleDeleteAsset(asset.id, asset.name)}
                     style={{ background: 'none', border: 'none', color: '#ef4444', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
                   >
                     Delete

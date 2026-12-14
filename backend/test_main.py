@@ -1016,3 +1016,24 @@ def test_upload_asset_handles_list_ai_tags(monkeypatch):
     data = res.json()
     assert data["status"] == "success"
     assert data["ai_tags"] == "menswear, tailoring, suits"
+
+
+def test_delete_asset_by_id():
+    save_res = client.post("/api/assets/save-to-library", json={
+        "tenant_id": 77,
+        "image_url": "https://example.com/abcdef_unique_photo.jpg",
+        "file_type": "image"
+    })
+    assert save_res.status_code == 200
+    list_res = client.get("/api/assets?tenant_id=77")
+    assert list_res.status_code == 200
+    items = list_res.json()
+    assert len(items) >= 1
+    asset_id = items[0]["id"]
+
+    del_res = client.delete(f"/api/assets/{asset_id}?tenant_id=77")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] >= 1
+
+    after_res = client.get("/api/assets?tenant_id=77")
+    assert all(a["id"] != asset_id for a in after_res.json())

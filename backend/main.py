@@ -1828,19 +1828,29 @@ from fastapi.responses import FileResponse
 
 @app.delete("/api/assets/{filename}")
 def delete_asset(filename: str, tenant_id: int = 1, db: Session = Depends(get_db)):
-    # Remove from database if present for this tenant
-    db.query(MediaAsset).filter_by(tenant_id=tenant_id).filter(
-        (MediaAsset.filename == filename) | (MediaAsset.url.contains(filename))
-    ).delete(synchronize_session=False)
+    # Support deleting by numeric MediaAsset.id OR by filename/URL substring
+    if filename.isdigit():
+        matches = db.query(MediaAsset).filter_by(tenant_id=tenant_id).filter(
+            (MediaAsset.id == int(filename)) | (MediaAsset.filename == filename)
+        ).all()
+    else:
+        matches = db.query(MediaAsset).filter_by(tenant_id=tenant_id).filter(
+            (MediaAsset.filename == filename) | (MediaAsset.url.contains(filename))
+        ).all()
+
+    deleted_names = [m.filename for m in matches if m.filename]
+    for m in matches:
+        db.delete(m)
     db.commit()
-    
+
     # Remove from local filesystem if no other tenant references it
-    other_refs = db.query(MediaAsset).filter_by(filename=filename).first()
-    if not other_refs:
-        file_path = os.path.join(UPLOAD_DIR, filename)
-        if os.path.exists(file_path):
-            os.remove(file_path)
-    return {"status": "success", "message": f"Deleted {filename}"}
+    for fname in (deleted_names or [filename]):
+        other_refs = db.query(MediaAsset).filter_by(filename=fname).first()
+        if not other_refs:
+            file_path = os.path.join(UPLOAD_DIR, fname)
+            if os.path.exists(file_path):
+                os.remove(file_path)
+    return {"status": "success", "deleted": len(matches), "message": f"Deleted {filename}"}
 
 @app.delete("/api/campaigns/{campaign_id}")
 def delete_campaign(campaign_id: int, tenant_id: int = 1, db: Session = Depends(get_db)):
