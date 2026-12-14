@@ -200,9 +200,17 @@ def auto_tag_media_asset(file_path: str, file_type: str = "image") -> dict:
             text_out = text_out.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
         
         parsed = json.loads(text_out)
+        raw_tags = parsed.get("ai_tags", "uploaded, product, creative")
+        if isinstance(raw_tags, list):
+            raw_tags = ", ".join(str(t).strip() for t in raw_tags if t)
+        elif not isinstance(raw_tags, str):
+            raw_tags = str(raw_tags)
+        raw_desc = parsed.get("ai_description", "Uploaded brand marketing creative")
+        if not isinstance(raw_desc, str):
+            raw_desc = str(raw_desc)
         return {
-            "ai_tags": parsed.get("ai_tags", "uploaded, product, creative"),
-            "ai_description": parsed.get("ai_description", "Uploaded brand marketing creative")
+            "ai_tags": raw_tags,
+            "ai_description": raw_desc
         }
     except Exception as e:
         print(f"Auto-tagging vision error: {e}")
@@ -1400,19 +1408,27 @@ async def upload_asset(file: UploadFile = File(...), tenant_id: int = 1, db: Ses
     
     # Upload to GCS
     public_url = upload_to_gcs(file_path, f"uploads/{unique_filename}")
-    file_type = "video" if file.content_type.startswith("video") else "image"
+    file_type = "video" if (file.content_type or "").startswith("video") else "image"
     
     # Perform multimodal AI vision auto-tagging
     tag_info = auto_tag_media_asset(file_path, file_type)
+    ai_tags_val = tag_info.get("ai_tags")
+    if isinstance(ai_tags_val, list):
+        ai_tags_val = ", ".join(str(t).strip() for t in ai_tags_val if t)
+    elif ai_tags_val is not None and not isinstance(ai_tags_val, str):
+        ai_tags_val = str(ai_tags_val)
+    ai_desc_val = tag_info.get("ai_description")
+    if ai_desc_val is not None and not isinstance(ai_desc_val, str):
+        ai_desc_val = str(ai_desc_val)
     
     # Save to database for persistence across redeployments
     media_entry = MediaAsset(
         tenant_id=tenant_id,
-        filename=file.filename,
+        filename=file.filename or unique_filename,
         url=public_url,
         file_type=file_type,
-        ai_tags=tag_info.get("ai_tags"),
-        ai_description=tag_info.get("ai_description")
+        ai_tags=ai_tags_val,
+        ai_description=ai_desc_val
     )
     db.add(media_entry)
     db.commit()

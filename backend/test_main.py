@@ -991,3 +991,28 @@ def test_generate_i2v_reel_endpoint(monkeypatch):
     assert data["mode"] == "i2v_mp4"
     assert data["video_url"].startswith("/api/temp_assets/raw/")
     assert data["video_url"].endswith(".mp4")
+
+
+def test_upload_asset_handles_list_ai_tags(monkeypatch):
+    import io
+    import main as main_mod
+
+    monkeypatch.setattr(
+        main_mod,
+        "auto_tag_media_asset",
+        lambda fp, ft="image": {
+            "ai_tags": ["menswear", "tailoring", "suits"],
+            "ai_description": "Formal menswear store display"
+        }
+    )
+    monkeypatch.setattr(main_mod, "upload_to_gcs", lambda fp, dest: f"/api/assets/raw/{fp.split('/')[-1]}")
+
+    tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    res = client.post(
+        "/api/assets/upload?tenant_id=2",
+        files={"file": ("store-front.png", io.BytesIO(tiny_png), "image/png")}
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["ai_tags"] == "menswear, tailoring, suits"
