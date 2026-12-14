@@ -1232,6 +1232,7 @@ class ImageGenRequest(BaseModel):
     prompt: str
     num_images: Optional[int] = 1
     format_type: Optional[str] = "post" # post (1:1), carousel / story (9:16 vertical)
+    reference_images: Optional[List[str]] = None
 
 @app.post("/api/campaign/generate-image")
 def generate_ai_image(payload: ImageGenRequest):
@@ -1291,11 +1292,62 @@ def generate_ai_image(payload: ImageGenRequest):
         client = genai.Client(api_key=api_key)
         print(f"Generating image via Gemini for: {payload.prompt}")
 
+        # Load optional reference photos (data URL, local /api/assets/, or http(s) URL)
+        ref_parts = []
+        if payload.reference_images:
+            import base64, requests as req_lib
+            from google.genai import types as genai_types
+            for ref in payload.reference_images[:4]:
+                if not ref or not isinstance(ref, str):
+                    continue
+                try:
+                    raw_bytes = None
+                    mime_type = "image/jpeg"
+                    if ref.startswith("data:image"):
+                        header, b64_part = ref.split(",", 1)
+                        if "png" in header.lower():
+                            mime_type = "image/png"
+                        elif "webp" in header.lower():
+                            mime_type = "image/webp"
+                        raw_bytes = base64.b64decode(b64_part)
+                    elif ref.startswith("/api/assets/raw/") or ref.startswith("/api/temp_assets/raw/") or ref.startswith("/api/assets/temp/"):
+                        fname = os.path.basename(ref)
+                        base_dir = TEMP_UPLOAD_DIR if ("/temp" in ref) else UPLOAD_DIR
+                        fpath = os.path.join(base_dir, fname)
+                        if os.path.exists(fpath):
+                            if fname.lower().endswith(".png"):
+                                mime_type = "image/png"
+                            elif fname.lower().endswith(".webp"):
+                                mime_type = "image/webp"
+                            with open(fpath, "rb") as rf:
+                                raw_bytes = rf.read()
+                    elif ref.startswith("http://") or ref.startswith("https://"):
+                        r_ref = req_lib.get(ref, timeout=15)
+                        if r_ref.status_code == 200:
+                            raw_bytes = r_ref.content
+                            ct = r_ref.headers.get("Content-Type", "").lower()
+                            if "png" in ct:
+                                mime_type = "image/png"
+                            elif "webp" in ct:
+                                mime_type = "image/webp"
+                    if raw_bytes:
+                        ref_parts.append(genai_types.Part.from_bytes(data=raw_bytes, mime_type=mime_type))
+                except Exception as ref_err:
+                    print(f"Skipping reference image ({ref[:40]}): {ref_err}")
+
         urls = []
         import re
         clean_img_prompt = re.sub(r"marketflow\s*(silks)?", "SriKrish", payload.prompt, flags=re.IGNORECASE)
         for _ in range(count):
-            prompt_text = f"Generate a high-quality professional marketing image for this description: {clean_img_prompt}"
+            if ref_parts:
+                prompt_text = (
+                    f"Using the attached reference picture(s) as the hero product/subject, "
+                    f"generate a high-quality professional marketing scene for this description: {clean_img_prompt}"
+                )
+                gemini_contents = [*ref_parts, prompt_text]
+            else:
+                prompt_text = f"Generate a high-quality professional marketing image for this description: {clean_img_prompt}"
+                gemini_contents = prompt_text
             img_data = None
             
             # Try gemini-2.5-flash-image first, then fallback to gemini-3.1-flash-image
@@ -1303,7 +1355,7 @@ def generate_ai_image(payload: ImageGenRequest):
                 try:
                     res = client.models.generate_content(
                         model=img_model,
-                        contents=prompt_text
+                        contents=gemini_contents
                     )
                     if res.candidates and res.candidates[0].content and res.candidates[0].content.parts:
                         for part in res.candidates[0].content.parts:

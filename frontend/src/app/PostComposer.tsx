@@ -733,6 +733,24 @@ export function PostComposer({
   const [isSavingReelToLibrary, setIsSavingReelToLibrary] = useState<boolean>(false);
   const [savedReelToLibrary, setSavedReelToLibrary] = useState<boolean>(false);
   const [aiReelError, setAiReelError] = useState<string>("");
+  const [aiReelRefImages, setAiReelRefImages] = useState<string[]>([]);
+  const aiReelRefInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAiReelRefUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    files.slice(0, 4 - aiReelRefImages.length).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const dataUrl = ev.target?.result as string;
+        if (dataUrl) {
+          setAiReelRefImages((prev) => (prev.length < 4 ? [...prev, dataUrl] : prev));
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = "";
+  };
 
   const handleOpenAiReelModal = () => {
     const defaultPrompt = `Cinematic 9:16 vertical commercial showcase for ${shopData.name || "Lakshmi Textiles"}, luxury ${shopData.sells || "festive pure silk sarees and bridal collection"}, elegant boutique display with warm golden spotlight, intricate zari embroidery detail, 4k commercial photography`;
@@ -873,6 +891,7 @@ export function PostComposer({
 
   const handleGenerateReelAi = async () => {
     setIsGeneratingReel(true);
+    setAiReelError("");
     showToast("Generating AI Reel with Google Gemini... ⏳");
 
     try {
@@ -884,7 +903,8 @@ export function PostComposer({
         body: JSON.stringify({
           prompt: promptToUse,
           num_images: aiSceneCount,
-          format_type: "story"
+          format_type: "story",
+          reference_images: aiReelRefImages.length > 0 ? aiReelRefImages : undefined
         })
       });
 
@@ -905,9 +925,13 @@ export function PostComposer({
           showToast(`Generated ${urls.length} AI scene${urls.length > 1 ? "s" : ""} with Google Gemini! 🎬✨`);
           return;
         }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        setAiReelError(errData.detail || `Server returned ${res.status}. Please try again.`);
       }
     } catch (err) {
       console.warn("AI Reel generation error:", err);
+      setAiReelError("Network error while generating AI Reel. Please try again.");
     }
 
     setIsGeneratingReel(false);
@@ -6741,6 +6765,128 @@ export function PostComposer({
                   boxSizing: "border-box"
                 }}
               />
+            </div>
+
+            {/* Add Reference Pictures for AI Visual Prompt */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <label style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink, #e6eee4)" }}>
+                  📸 Add Reference Pictures (Optional, up to 4)
+                </label>
+                <button
+                  type="button"
+                  disabled={isGeneratingReel || aiReelRefImages.length >= 4}
+                  onClick={() => aiReelRefInputRef.current?.click()}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: "8px",
+                    border: "1px solid var(--border, #979a96)",
+                    background: "rgba(255,255,255,0.08)",
+                    color: "var(--ink, #e6eee4)",
+                    fontSize: "11.5px",
+                    fontWeight: 600,
+                    cursor: aiReelRefImages.length >= 4 ? "not-allowed" : "pointer"
+                  }}
+                >
+                  + Upload Photos
+                </button>
+                <input
+                  ref={aiReelRefInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  style={{ display: "none" }}
+                  onChange={handleAiReelRefUpload}
+                />
+              </div>
+
+              {aiReelRefImages.length > 0 && (
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  {aiReelRefImages.map((src, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        position: "relative",
+                        width: "54px",
+                        height: "54px",
+                        borderRadius: "8px",
+                        overflow: "hidden",
+                        border: "1.5px solid #2F6B2F"
+                      }}
+                    >
+                      <img src={src} alt={`Ref ${idx + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      <button
+                        type="button"
+                        onClick={() => setAiReelRefImages((prev) => prev.filter((_, i) => i !== idx))}
+                        title="Remove picture"
+                        style={{
+                          position: "absolute",
+                          top: "2px",
+                          right: "2px",
+                          width: "16px",
+                          height: "16px",
+                          borderRadius: "50%",
+                          border: "none",
+                          background: "rgba(0,0,0,0.75)",
+                          color: "#ffffff",
+                          fontSize: "10px",
+                          lineHeight: 1,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center"
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {libraryImages.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <span style={{ fontSize: "11px", color: "var(--muted, #566054)" }}>
+                    Or tap from Media Library to attach:
+                  </span>
+                  <div style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "2px" }}>
+                    {libraryImages.slice(0, 8).map((libUrl, idx) => {
+                      const isAdded = aiReelRefImages.includes(libUrl);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={isGeneratingReel}
+                          onClick={() => {
+                            if (isAdded) {
+                              setAiReelRefImages((prev) => prev.filter((u) => u !== libUrl));
+                            } else if (aiReelRefImages.length < 4) {
+                              setAiReelRefImages((prev) => [...prev, libUrl]);
+                            } else {
+                              showToast("Maximum 4 reference pictures allowed.");
+                            }
+                          }}
+                          style={{
+                            width: "40px",
+                            height: "40px",
+                            flexShrink: 0,
+                            padding: 0,
+                            borderRadius: "6px",
+                            overflow: "hidden",
+                            border: isAdded ? "2px solid #2F6B2F" : "1px solid var(--border, #979a96)",
+                            cursor: "pointer",
+                            opacity: isAdded ? 1 : 0.75,
+                            position: "relative"
+                          }}
+                          title={isAdded ? "Click to remove" : "Click to attach to AI prompt"}
+                        >
+                          <img src={libUrl} alt={`Library ${idx + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Quick Presets */}

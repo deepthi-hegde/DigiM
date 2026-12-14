@@ -909,3 +909,47 @@ def test_publish_now_creates_published_campaign_for_calendar(monkeypatch):
     assert len(matched) == 1
     assert matched[0]["status"] == "published"
     assert matched[0]["scheduled_time"] is not None
+
+
+def test_generate_image_with_reference_images(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    import main as main_mod
+
+    captured_contents = []
+    fake_png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+    class FakeModels:
+        def generate_content(self, model, contents):
+            captured_contents.append(contents)
+            return SimpleNamespace(
+                candidates=[
+                    SimpleNamespace(
+                        content=SimpleNamespace(
+                            parts=[SimpleNamespace(inline_data=SimpleNamespace(data=fake_png))]
+                        )
+                    )
+                ]
+            )
+
+    class FakeGenaiClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    monkeypatch.setenv("FAL_API_KEY", "")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-test-key")
+    monkeypatch.setattr(main_mod.genai, "Client", FakeGenaiClient)
+    monkeypatch.setattr(main_mod, "upload_to_gcs", lambda fp, dest: f"/api/temp_assets/raw/{fp.split('/')[-1]}")
+
+    sample_data_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    res = client.post("/api/campaign/generate-image", json={
+        "prompt": "Festive silk saree boutique showcase",
+        "num_images": 1,
+        "format_type": "story",
+        "reference_images": [sample_data_url]
+    })
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+    assert len(captured_contents) == 1
+    assert isinstance(captured_contents[0], list)
+    assert len(captured_contents[0]) == 2  # 1 reference Part + 1 prompt string
