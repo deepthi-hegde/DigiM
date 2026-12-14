@@ -953,3 +953,41 @@ def test_generate_image_with_reference_images(monkeypatch):
     assert len(captured_contents) == 1
     assert isinstance(captured_contents[0], list)
     assert len(captured_contents[0]) == 2  # 1 reference Part + 1 prompt string
+
+
+def test_generate_i2v_reel_endpoint(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    import main as main_mod
+
+    monkeypatch.setattr(
+        main_mod,
+        "generate_ai_image",
+        lambda payload: {"status": "success", "urls": ["https://example.com/hero_scene.jpg"], "url": "https://example.com/hero_scene.jpg"}
+    )
+    monkeypatch.setenv("MODAL_I2V_URL", "https://example.modal.run")
+
+    class FakeResp:
+        def __init__(self, status_code, content=b"", json_data=None):
+            self.status_code = status_code
+            self.content = content
+            self._json = json_data or {}
+        def json(self):
+            return self._json
+
+    fake_mp4 = base64.b64encode(b"fake_mp4_bytes").decode("utf-8")
+    import requests as req_lib
+    monkeypatch.setattr(req_lib, "get", lambda url, timeout=20: FakeResp(200, content=b"fake_jpg_bytes"))
+    monkeypatch.setattr(req_lib, "post", lambda url, json=None, timeout=240: FakeResp(200, json_data={"status": "success", "video_base64": fake_mp4}))
+
+    res = client.post("/api/campaign/generate-i2v-reel", json={
+        "prompt": "Festive Kanjeevaram silk saree showcase",
+        "motion_bucket_id": 127,
+        "fps": 7
+    })
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["mode"] == "i2v_mp4"
+    assert data["video_url"].startswith("/api/temp_assets/raw/")
+    assert data["video_url"].endswith(".mp4")

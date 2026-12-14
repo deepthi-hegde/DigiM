@@ -1310,7 +1310,7 @@ def generate_ai_image(payload: ImageGenRequest):
                         elif "webp" in header.lower():
                             mime_type = "image/webp"
                         raw_bytes = base64.b64decode(b64_part)
-                    elif ref.startswith("/api/assets/raw/") or ref.startswith("/api/temp_assets/raw/") or ref.startswith("/api/assets/temp/"):
+                    elif ref.startswith("/api/assets/raw/") or ref.startswith("/api/temp_assets/raw/") or ref.startswith("/api/temp_assets/raw/"):
                         fname = os.path.basename(ref)
                         base_dir = TEMP_UPLOAD_DIR if ("/temp" in ref) else UPLOAD_DIR
                         fpath = os.path.join(base_dir, fname)
@@ -1583,9 +1583,9 @@ def generate_avatar_reel(payload: AvatarReelRequest, db: Session = Depends(get_d
             import base64, uuid, requests as req_lib
             # Read presenter image bytes
             img_bytes = None
-            if avatar_url.startswith("/api/assets/temp/") or avatar_url.startswith("/api/assets/raw/"):
+            if avatar_url.startswith("/api/temp_assets/raw/") or avatar_url.startswith("/api/assets/raw/"):
                 fname = os.path.basename(avatar_url)
-                local_img = os.path.join(TEMP_ASSETS_DIR if "/temp/" in avatar_url else ASSETS_DIR, fname)
+                local_img = os.path.join(TEMP_UPLOAD_DIR if "/temp" in avatar_url else UPLOAD_DIR, fname)
                 if os.path.exists(local_img):
                     with open(local_img, "rb") as f_img:
                         img_bytes = f_img.read()
@@ -1610,13 +1610,13 @@ def generate_avatar_reel(payload: AvatarReelRequest, db: Session = Depends(get_d
                     m_data = m_res.json()
                     if m_data.get("status") == "success" and m_data.get("video_base64"):
                         vid_fname = f"avatar_reel_{uuid.uuid4().hex[:8]}.mp4"
-                        vid_path = os.path.join(TEMP_ASSETS_DIR, vid_fname)
+                        vid_path = os.path.join(TEMP_UPLOAD_DIR, vid_fname)
                         with open(vid_path, "wb") as vf:
                             vf.write(base64.b64decode(m_data["video_base64"]))
                         return {
                             "status": "success",
                             "mode": "lip_sync_mp4",
-                            "video_url": f"/api/assets/temp/{vid_fname}",
+                            "video_url": f"/api/temp_assets/raw/{vid_fname}",
                             "avatar_url": avatar_url,
                             "audio_url": audio_url,
                             "gender": gender,
@@ -1633,16 +1633,16 @@ def generate_avatar_reel(payload: AvatarReelRequest, db: Session = Depends(get_d
 
             # Upload portrait and audio to fal storage if they are local paths or data URLs
             source_img_url = avatar_url
-            if avatar_url.startswith("/api/assets/temp/") or avatar_url.startswith("/api/assets/raw/"):
+            if avatar_url.startswith("/api/temp_assets/raw/") or avatar_url.startswith("/api/assets/raw/"):
                 fname = os.path.basename(avatar_url)
-                local_img = os.path.join(TEMP_ASSETS_DIR if "/temp/" in avatar_url else ASSETS_DIR, fname)
+                local_img = os.path.join(TEMP_UPLOAD_DIR if "/temp" in avatar_url else UPLOAD_DIR, fname)
                 if os.path.exists(local_img):
                     source_img_url = fal_client.upload_file(local_img)
 
             driven_audio_url = audio_url
             if audio_url.startswith("data:audio"):
                 b64_data = audio_url.split(",", 1)[1]
-                tmp_mp3 = os.path.join(TEMP_ASSETS_DIR, f"vo_{uuid.uuid4().hex[:8]}.mp3")
+                tmp_mp3 = os.path.join(TEMP_UPLOAD_DIR, f"vo_{uuid.uuid4().hex[:8]}.mp3")
                 with open(tmp_mp3, "wb") as f_mp3:
                     f_mp3.write(base64.b64decode(b64_data))
                 driven_audio_url = fal_client.upload_file(tmp_mp3)
@@ -1663,13 +1663,13 @@ def generate_avatar_reel(payload: AvatarReelRequest, db: Session = Depends(get_d
                 v_resp = req_lib.get(remote_video_url, timeout=60)
                 if v_resp.status_code == 200:
                     vid_fname = f"avatar_reel_{uuid.uuid4().hex[:8]}.mp4"
-                    vid_path = os.path.join(TEMP_ASSETS_DIR, vid_fname)
+                    vid_path = os.path.join(TEMP_UPLOAD_DIR, vid_fname)
                     with open(vid_path, "wb") as vf:
                         vf.write(v_resp.content)
                     return {
                         "status": "success",
                         "mode": "lip_sync_mp4",
-                        "video_url": f"/api/assets/temp/{vid_fname}",
+                        "video_url": f"/api/temp_assets/raw/{vid_fname}",
                         "avatar_url": avatar_url,
                         "audio_url": audio_url,
                         "gender": gender
@@ -1684,6 +1684,85 @@ def generate_avatar_reel(payload: AvatarReelRequest, db: Session = Depends(get_d
         "audio_url": audio_url,
         "gender": gender,
         "needs_fal_key": not (bool(fal_key) and "SUPERADMIN_PASSWORD" not in fal_key)
+    }
+
+class I2VReelRequest(BaseModel):
+    prompt: str
+    reference_images: Optional[List[str]] = None
+    motion_bucket_id: Optional[int] = 127
+    fps: Optional[int] = 7
+
+@app.post("/api/campaign/generate-i2v-reel")
+def generate_i2v_reel(payload: I2VReelRequest):
+    """
+    Generates a real moving .mp4 Image-to-Video Reel:
+    1. Creates a 9:16 vertical hero visual via Gemini (incorporating reference_images if provided).
+    2. Animates it via Modal.com Stable Video Diffusion XT (MODAL_I2V_URL) into a real .mp4 clip.
+    """
+    import base64, uuid, requests as req_lib
+
+    img_res = generate_ai_image(ImageGenRequest(
+        prompt=payload.prompt,
+        num_images=1,
+        format_type="story",
+        reference_images=payload.reference_images
+    ))
+    urls = img_res.get("urls") or ([img_res.get("url")] if img_res.get("url") else [])
+    if not urls:
+        raise HTTPException(status_code=500, detail="Failed to generate base scene image")
+
+    hero_url = urls[0]
+    modal_i2v_url = (os.environ.get("MODAL_I2V_URL") or "").strip()
+    if modal_i2v_url:
+        try:
+            img_bytes = None
+            if hero_url.startswith("/api/temp_assets/raw/") or hero_url.startswith("/api/temp_assets/raw/") or hero_url.startswith("/api/assets/raw/"):
+                fname = os.path.basename(hero_url)
+                for candidate_dir in (TEMP_UPLOAD_DIR, TEMP_UPLOAD_DIR, UPLOAD_DIR, UPLOAD_DIR):
+                    fpath = os.path.join(candidate_dir, fname)
+                    if os.path.exists(fpath):
+                        with open(fpath, "rb") as f_img:
+                            img_bytes = f_img.read()
+                        break
+            elif hero_url.startswith("http://") or hero_url.startswith("https://"):
+                r_img = req_lib.get(hero_url, timeout=20)
+                if r_img.status_code == 200:
+                    img_bytes = r_img.content
+            elif hero_url.startswith("data:image"):
+                img_bytes = base64.b64decode(hero_url.split(",", 1)[1])
+
+            if img_bytes:
+                m_res = req_lib.post(
+                    modal_i2v_url,
+                    json={
+                        "image_base64": base64.b64encode(img_bytes).decode("utf-8"),
+                        "motion_bucket_id": payload.motion_bucket_id or 127,
+                        "fps": payload.fps or 7,
+                    },
+                    timeout=240,
+                )
+                if m_res.status_code == 200:
+                    m_data = m_res.json()
+                    if m_data.get("status") == "success" and m_data.get("video_base64"):
+                        vid_fname = f"i2v_reel_{uuid.uuid4().hex[:8]}.mp4"
+                        vid_path = os.path.join(TEMP_UPLOAD_DIR, vid_fname)
+                        with open(vid_path, "wb") as vf:
+                            vf.write(base64.b64decode(m_data["video_base64"]))
+                        return {
+                            "status": "success",
+                            "mode": "i2v_mp4",
+                            "video_url": f"/api/temp_assets/raw/{vid_fname}",
+                            "cover_url": hero_url,
+                            "urls": urls,
+                        }
+        except Exception as e:
+            print(f"Modal I2V error (falling back to scene image): {e}")
+
+    return {
+        "status": "success",
+        "mode": "scenes",
+        "cover_url": hero_url,
+        "urls": urls,
     }
 
 @app.get("/api/assets")

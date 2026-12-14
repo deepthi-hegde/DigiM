@@ -734,6 +734,7 @@ export function PostComposer({
   const [savedReelToLibrary, setSavedReelToLibrary] = useState<boolean>(false);
   const [aiReelError, setAiReelError] = useState<string>("");
   const [aiReelRefImages, setAiReelRefImages] = useState<string[]>([]);
+  const [animateAiSceneToVideo, setAnimateAiSceneToVideo] = useState<boolean>(true);
   const aiReelRefInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleAiReelRefUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -892,11 +893,57 @@ export function PostComposer({
   const handleGenerateReelAi = async () => {
     setIsGeneratingReel(true);
     setAiReelError("");
-    showToast("Generating AI Reel with Google Gemini... ⏳");
+    setSavedReelToLibrary(false);
+    showToast(animateAiSceneToVideo ? "Generating Image-to-Video Reel (.mp4)... ⏳" : "Generating AI Reel with Google Gemini... ⏳");
 
     try {
       const promptToUse = aiReelPrompt.trim() || `Cinematic 9:16 vertical commercial showcase for ${shopData.name || "Lakshmi Textiles"}, luxury festive silk sarees and ethnic wear, 4k commercial photography`;
-      
+
+      if (animateAiSceneToVideo) {
+        const res = await fetch("/api/campaign/generate-i2v-reel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: promptToUse,
+            reference_images: aiReelRefImages.length > 0 ? aiReelRefImages : undefined,
+            motion_bucket_id: 127,
+            fps: 7
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.mode === "i2v_mp4" && data.video_url) {
+            setVideoUrl(data.video_url);
+            setCoverImage(data.cover_url || "");
+            setReelMode("video");
+            setIsAiReelModalOpen(false);
+            setIsGeneratingReel(false);
+            showToast("Generated Image-to-Video MP4 Reel! 🎬✨");
+            return;
+          }
+          const fallbackUrls = data.urls || (data.cover_url ? [data.cover_url] : []);
+          if (fallbackUrls.length > 0) {
+            setReelPhotos(fallbackUrls);
+            setSelectedReelPhotos(fallbackUrls);
+            setActiveReelPhotoIdx(0);
+            setPhotoReelProgress(0);
+            setIsPhotoReelPlaying(true);
+            setReelMode("photos");
+            setCoverImage(fallbackUrls[0]);
+            setVideoUrl(fallbackUrls[0]);
+            setIsAiReelModalOpen(false);
+            setIsGeneratingReel(false);
+            showToast("Generated AI scene! (Modal I2V fallback) 🎬");
+            return;
+          }
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          setAiReelError(errData.detail || `Server returned ${res.status}. Please try again.`);
+        }
+        setIsGeneratingReel(false);
+        return;
+      }
+
       const res = await fetch("/api/campaign/generate-image", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -6931,7 +6978,34 @@ export function PostComposer({
               </div>
             </div>
 
+            {/* Animate into Video (.mp4) Toggle */}
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "8px 12px",
+                borderRadius: "10px",
+                border: animateAiSceneToVideo ? "1.5px solid #2F6B2F" : "1px solid var(--border, #979a96)",
+                background: animateAiSceneToVideo ? "rgba(47, 107, 47, 0.14)" : "transparent",
+                cursor: "pointer",
+                fontSize: "12.5px",
+                fontWeight: 600,
+                color: "var(--ink, #e6eee4)"
+              }}
+            >
+              <span>🎥 Animate into Real Video (.mp4 via Modal GPU)</span>
+              <input
+                type="checkbox"
+                checked={animateAiSceneToVideo}
+                disabled={isGeneratingReel}
+                onChange={(e) => setAnimateAiSceneToVideo(e.target.checked)}
+                style={{ width: "16px", height: "16px", accentColor: "#2F6B2F", cursor: "pointer" }}
+              />
+            </label>
+
             {/* Scene Count Selector */}
+            {!animateAiSceneToVideo && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: "4px" }}>
               <span style={{ fontSize: "12px", color: "var(--muted, #566054)", fontWeight: 600 }}>
                 Scenes to generate:
@@ -6959,6 +7033,7 @@ export function PostComposer({
                 ))}
               </div>
             </div>
+            )}
 
             </>
             )}
