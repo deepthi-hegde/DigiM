@@ -1037,3 +1037,49 @@ def test_delete_asset_by_id():
 
     after_res = client.get("/api/assets?tenant_id=77")
     assert all(a["id"] != asset_id for a in after_res.json())
+
+
+def test_generate_storyboard_reel_endpoint(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    import main as main_mod
+    import requests as req_lib
+
+    class FakeModels:
+        def generate_content(self, model, contents):
+            return SimpleNamespace(
+                text='{"scenes": ["Groom enters showroom", "Tailor adjusts suit jacket"], "voiceover": "Welcome to Raymond."}'
+            )
+
+    class FakeGenaiClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    class FakeResp:
+        def __init__(self, status_code, json_data):
+            self.status_code = status_code
+            self._json = json_data
+        def json(self):
+            return self._json
+
+    fake_mp4 = base64.b64encode(b"fake_wan_mp4").decode("utf-8")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-test-key")
+    monkeypatch.setenv("MODAL_WAN_URL", "https://example-wan.modal.run")
+    monkeypatch.setattr(main_mod.genai, "Client", FakeGenaiClient)
+    monkeypatch.setattr(main_mod, "synthesize_voiceover", lambda req: {"status": "success", "audio_url": "data:audio/mp3;base64,ZmFrZQ=="})
+    monkeypatch.setattr(req_lib, "post", lambda url, json=None, timeout=480: FakeResp(200, {"status": "success", "video_base64": fake_mp4, "scene_count": 2}))
+
+    res = client.post("/api/campaign/generate-storyboard-reel", json={
+        "prompt": "Indian groom shopping for a wedding suit at Raymond",
+        "business_name": "Raymond",
+        "num_scenes": 2,
+        "language": "en",
+        "gender": "male",
+        "include_voiceover": True
+    })
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["mode"] == "wan_mp4"
+    assert len(data["scenes"]) == 2
+    assert data["video_url"].startswith("/api/temp_assets/raw/")

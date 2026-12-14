@@ -899,6 +899,41 @@ export function PostComposer({
     try {
       const promptToUse = aiReelPrompt.trim() || `Cinematic 9:16 vertical commercial showcase for ${shopData.name || "Lakshmi Textiles"}, luxury festive silk sarees and ethnic wear, 4k commercial photography`;
 
+      if (animateAiSceneToVideo && aiReelRefImages.length === 0) {
+        const res = await fetch("/api/campaign/generate-storyboard-reel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: promptToUse,
+            business_name: shopData.name || "Lakshmi Textiles",
+            num_scenes: aiSceneCount,
+            language: voiceoverLang,
+            gender: voiceoverGender,
+            include_voiceover: true
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.mode === "wan_mp4" && data.video_url) {
+            setVideoUrl(data.video_url);
+            if (data.voiceover_script) {
+              setVoiceoverText(data.voiceover_script);
+              setVoiceoverEnabled(true);
+            }
+            setReelMode("video");
+            setIsAiReelModalOpen(false);
+            setIsGeneratingReel(false);
+            showToast(`Generated ${data.scenes?.length || aiSceneCount}-scene Wan 2.1 Video Reel! 🎬✨`);
+            return;
+          }
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          setAiReelError(errData.detail || `Server returned ${res.status}. Please try again.`);
+        }
+        setIsGeneratingReel(false);
+        return;
+      }
+
       if (animateAiSceneToVideo) {
         const res = await fetch("/api/campaign/generate-i2v-reel", {
           method: "POST",
@@ -6994,7 +7029,7 @@ export function PostComposer({
                 color: "var(--ink, #e6eee4)"
               }}
             >
-              <span>🎥 Animate into Real Video (.mp4 via Modal GPU)</span>
+              <span>🎥 Real Video (.mp4 — Wan 2.1 Acting / I2V via Modal)</span>
               <input
                 type="checkbox"
                 checked={animateAiSceneToVideo}
@@ -7005,7 +7040,6 @@ export function PostComposer({
             </label>
 
             {/* Scene Count Selector */}
-            {!animateAiSceneToVideo && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: "4px" }}>
               <span style={{ fontSize: "12px", color: "var(--muted, #566054)", fontWeight: 600 }}>
                 Scenes to generate:
@@ -7033,7 +7067,6 @@ export function PostComposer({
                 ))}
               </div>
             </div>
-            )}
 
             </>
             )}

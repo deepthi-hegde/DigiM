@@ -1781,6 +1781,108 @@ def generate_i2v_reel(payload: I2VReelRequest):
         "urls": urls,
     }
 
+class StoryboardReelRequest(BaseModel):
+    prompt: str
+    business_name: Optional[str] = "Lakshmi Textiles"
+    num_scenes: Optional[int] = 3
+    language: Optional[str] = "en"
+    gender: Optional[str] = "female"
+    include_voiceover: Optional[bool] = True
+
+@app.post("/api/campaign/generate-storyboard-reel")
+def generate_storyboard_reel(payload: StoryboardReelRequest):
+    """
+    1-Click Auto-Director + Wan 2.1 Multi-Scene Video Reel:
+    1. Uses Gemini 2.5 Flash to split a 1-line idea or full script into 2-4 consistent
+       single-action visual prompts + a matching voiceover narration.
+    2. Synthesizes studio voiceover MP3 (if include_voiceover=True).
+    3. Sends scenes + audio to Modal.com Wan 2.1 (MODAL_WAN_URL) to render realistic
+       human-acting clips stitched into one 9:16 .mp4 Reel.
+    """
+    import base64, json, uuid, requests as req_lib
+
+    num_scenes = min(max(payload.num_scenes or 3, 2), 4)
+    scenes = []
+    vo_script = ""
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if api_key:
+        try:
+            client = genai.Client(api_key=api_key)
+            director_prompt = f"""You are a commercial film director for an Indian retail brand '{payload.business_name}'.
+Break the following idea/script into EXACTLY {num_scenes} sequential, realistic 4-second video scene prompts for a 9:16 vertical Instagram Reel, plus a short 2-sentence voiceover script.
+Rules for each scene prompt:
+- Describe ONE clear physical human action or camera movement (e.g. walking in, adjusting jacket, smiling at counter).
+- Repeat the main person's appearance & outfit in every scene so characters stay consistent.
+- Photorealistic 4k commercial cinematography, warm store lighting, natural Indian expressions.
+- Return ONLY valid JSON with keys: "scenes" (array of {num_scenes} strings) and "voiceover" (string).
+
+User Request:
+{payload.prompt}"""
+            res = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=director_prompt
+            )
+            txt = (res.text or "").strip()
+            if txt.startswith("```"):
+                txt = txt.split(chr(10), 1)[-1].rsplit("```", 1)[0].strip()
+            parsed = json.loads(txt)
+            if isinstance(parsed.get("scenes"), list):
+                scenes = [str(s).strip() for s in parsed["scenes"] if str(s).strip()][:num_scenes]
+            vo_script = str(parsed.get("voiceover") or "").strip()
+        except Exception as dir_err:
+            print(f"Auto-director parse fallback: {dir_err}")
+
+    if not scenes:
+        scenes = [f"Vertical 9:16 commercial shot for {payload.business_name}: {payload.prompt[:250]}"]
+
+    audio_b64 = ""
+    if payload.include_voiceover and vo_script:
+        try:
+            vo_res = synthesize_voiceover(VoiceoverSynthesizeRequest(
+                text=vo_script,
+                language=payload.language or "en",
+                gender=payload.gender or "female",
+                shop_name=payload.business_name or "Lakshmi Textiles",
+            ))
+            audio_url = vo_res.get("audio_url") or ""
+            if audio_url.startswith("data:audio"):
+                audio_b64 = audio_url.split(",", 1)[1]
+        except Exception as vo_err:
+            print(f"Storyboard voiceover fallback: {vo_err}")
+
+    modal_wan_url = (os.environ.get("MODAL_WAN_URL") or "").strip()
+    if modal_wan_url:
+        try:
+            m_res = req_lib.post(
+                modal_wan_url,
+                json={
+                    "scenes": scenes,
+                    "audio_base64": audio_b64,
+                    "num_frames": 49,
+                    "fps": 16,
+                },
+                timeout=480,
+            )
+            if m_res.status_code == 200:
+                m_data = m_res.json()
+                if m_data.get("status") == "success" and m_data.get("video_base64"):
+                    vid_fname = f"wan_reel_{uuid.uuid4().hex[:8]}.mp4"
+                    vid_path = os.path.join(TEMP_UPLOAD_DIR, vid_fname)
+                    with open(vid_path, "wb") as vf:
+                        vf.write(base64.b64decode(m_data["video_base64"]))
+                    return {
+                        "status": "success",
+                        "mode": "wan_mp4",
+                        "video_url": f"/api/temp_assets/raw/{vid_fname}",
+                        "scenes": scenes,
+                        "voiceover_script": vo_script,
+                    }
+        except Exception as wan_err:
+            print(f"Modal Wan 2.1 error: {wan_err}")
+
+    raise HTTPException(status_code=503, detail="Wan 2.1 video worker unavailable or timed out. Please try again.")
+
 @app.get("/api/assets")
 def list_assets(tenant_id: int = 1, db: Session = Depends(get_db)):
     assets = []
