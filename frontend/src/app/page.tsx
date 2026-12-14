@@ -6041,40 +6041,53 @@ function AssetsLibrary() {
     fetchAssets();
   }, []);
 
-  const uploadFile = async (file: File) => {
-    if (!file) return;
+  const uploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
     setIsUploading(true);
-    setUploadProgress(`Uploading ${file.name}…`);
-    const formData = new FormData();
-    formData.append('file', file);
+    const savedTenantId = localStorage.getItem('tenant_id') || '1';
+    const failed: string[] = [];
+
     try {
-      const savedTenantId = localStorage.getItem('tenant_id') || '1';
-      const response = await fetch(`/api/assets/upload?tenant_id=${savedTenantId}`, {
-        method: 'POST',
-        body: formData,
-      });
-      if (response.ok) {
-        setUploadProgress('');
-        await fetchAssets();
-      } else {
-        const errText = await response.text();
-        console.error("Upload failed:", errText);
-        setUploadProgress('');
-        alert("Upload failed. Please try again.");
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setUploadProgress(
+          files.length > 1
+            ? `Uploading ${i + 1} of ${files.length}: ${file.name}…`
+            : `Uploading ${file.name}…`
+        );
+        const formData = new FormData();
+        formData.append('file', file);
+        try {
+          const response = await fetch(`/api/assets/upload?tenant_id=${savedTenantId}`, {
+            method: 'POST',
+            body: formData,
+          });
+          if (!response.ok) {
+            const errText = await response.text();
+            console.error(`Upload failed for ${file.name}:`, errText);
+            failed.push(file.name);
+          }
+        } catch (error) {
+          console.error(`Upload error for ${file.name}`, error);
+          failed.push(file.name);
+        }
       }
-    } catch (error) {
-      console.error("Upload error", error);
-      setUploadProgress('');
-      alert("Error uploading file. Is the backend running?");
+      await fetchAssets();
+      if (failed.length > 0) {
+        alert(`Failed to upload: ${failed.join(', ')}. Please try again.`);
+      }
     } finally {
+      setUploadProgress('');
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) await uploadFile(file);
+    if (e.target.files && e.target.files.length > 0) {
+      await uploadFiles(e.target.files);
+    }
   };
 
   const handleDeleteAsset = async (filename: string) => {
@@ -6096,8 +6109,9 @@ function AssetsLibrary() {
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) await uploadFile(file);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      await uploadFiles(e.dataTransfer.files);
+    }
   };
 
   return (
@@ -6110,7 +6124,7 @@ function AssetsLibrary() {
           disabled={isUploading}
           style={{ padding: '10px 20px' }}
         >
-          {isUploading ? (uploadProgress || 'Uploading…') : '+ Upload Asset'}
+          {isUploading ? (uploadProgress || 'Uploading…') : '+ Upload Assets'}
         </button>
       </div>
       <p style={{ color: 'var(--text-light)', marginBottom: '32px' }}>
@@ -6123,6 +6137,7 @@ function AssetsLibrary() {
         onChange={handleFileChange}
         style={{ display: 'none' }}
         accept="image/*,video/*"
+        multiple
       />
 
       {/* Upload progress banner */}
